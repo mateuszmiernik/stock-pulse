@@ -27,4 +27,10 @@ public class StockExceptionHandler {
         return ResponseEntity.badRequest()
                 .body(new ApiError("INVALID_JSON", "Request body is missing or malformed"));
     }
+
+    @ExceptionHandler(StockNotFoundException.class)
+    public ResponseEntity<ApiError> handleNotFound(StockNotFoundException exception) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ApiError("STOCK_NOT_FOUND", "Stock not found"));
+    }
 }

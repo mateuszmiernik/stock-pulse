@@ -40,6 +40,10 @@ public class Stock {
         this.currency = currency;
     }
 
+    public void updateDetails(String symbol, String name, BigDecimal price, String currency) {
+        
+    }
+
     public Long getId() {
         return id;
     }
