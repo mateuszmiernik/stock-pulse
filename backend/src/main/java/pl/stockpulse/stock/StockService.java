@@ -88,4 +88,11 @@ public class StockService {
         }
         return false;
     }
+
+    @Transactional
+    public void delete(Long id) {
+        Stock stock = findStock(id);
+        stockRepository.delete(stock);
+        stockRepository.flush();
+    }
 }
