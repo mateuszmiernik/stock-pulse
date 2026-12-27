@@ -47,32 +47,32 @@ public class AlphaVantageQuoteClient implements StockQuoteClient {
 
 
     static BigDecimal parsePrice(Map<?, ?> response, String expectedSymbol) {
-            if (response == null) {
-                throw new QuoteException("Provider returned an empty response");
-            }
-            if (response.containsKey("Note") || response.containsKey("Information")) {
-                throw new QuoteException("Provider returned a limit or information message");
-            }
-            if (!(response.get("Global Quote") instanceof Map<?, ?> quote)) {
-                throw new QuoteException("Provider response has no quote");
-            }
-            if (!(quote.get("01. symbol") instanceof String actualSymbol)
-                    || !expectedSymbol.equalsIgnoreCase(actualSymbol)) {
-                throw new QuoteException("Provider returned an unexpected symbol");
-            }
-            if (!(quote.get("05. price") instanceof String priceText)
-                    || !priceText.matches("[0-9]+(\\.[0-9]+)?")) {
-                throw new QuoteException("Provider returned an invalid price");
-            }
+        if (response == null) {
+            throw new QuoteException("Provider returned an empty response");
+        }
+        if (response.containsKey("Note") || response.containsKey("Information")) {
+            throw new QuoteException("Provider returned a limit or information message");
+        }
+        if (!(response.get("Global Quote") instanceof Map<?, ?> quote)) {
+            throw new QuoteException("Provider response has no quote");
+        }
+        if (!(quote.get("01. symbol") instanceof String actualSymbol)
+                || !expectedSymbol.equalsIgnoreCase(actualSymbol)) {
+            throw new QuoteException("Provider returned an unexpected symbol");
+        }
+        if (!(quote.get("05. price") instanceof String priceText)
+                || !priceText.matches("[0-9]+(\\.[0-9]+)?")) {
+            throw new QuoteException("Provider returned an invalid price");
+        }
 
-            try {
-                BigDecimal price = new BigDecimal(priceText).setScale(4, RoundingMode.UNNECESSARY);
-                if (price.precision() > 19) {
-                    throw new QuoteException("Provider price exceeds database precision");
-                }
-                return price;
-            } catch (ArithmeticException exception) {
-                throw new QuoteException("Provider price has too many decimal places");
+        try {
+            BigDecimal price = new BigDecimal(priceText).setScale(4, RoundingMode.UNNECESSARY);
+            if (price.precision() > 19) {
+                throw new QuoteException("Provider price exceeds database precision");
             }
+            return price;
+        } catch (ArithmeticException exception) {
+            throw new QuoteException("Provider price has too many decimal places");
+        }
     }
 }
