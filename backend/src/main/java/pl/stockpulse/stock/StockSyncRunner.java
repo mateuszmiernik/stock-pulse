@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 public class StockSyncRunner implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(StockSyncRunner.class);
+    
     private final StockSynchronizationService synchronizationService;
     private final apiKey;
 
