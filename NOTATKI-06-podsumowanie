@@ -1,0 +1,416 @@
+# Stock Pulse — końcowy schemat po etapie 06
+
+Gratulacje! Zamknąłeś etap 06 i poinformowałeś, że testy przeszły. Ten dokument jest **mapą do powtórki i wydrukowania**: pokazuje pliki, ważne metody oraz to, jak współpracują. Nie musisz znać ich wszystkich na pamięć — wracaj do schematu, kiedy zgubisz się w przepływie.
+
+## 1. Jaki stan opisuje ta mapa?
+
+- Opieram ją na sprawdzonym zdalnym `origin/main`, commit **`4a3ea3a`**. Twoje lokalne zmiany mogą się od niego różnić.
+- Z Twojej wiadomości wiem, że testy po poprawkach przeszły. Poprzednio uruchamiałeś trzy wskazane testy etapu 06; nie zakładam na tej podstawie, że uruchomiłeś wszystkie testy projektu ani że wykonałeś próbę z prawdziwym API i Oracle.
+- **Plik istnieje** nie oznacza automatycznie, że każde połączenie z zewnętrznym systemem zostało sprawdzone. Ja nie uruchamiałem Twojej aplikacji ani jej testów.
+- Poprzedni plik `schemat-aplikacji-do-06.md` przedstawia moment **przed** napisaniem serwisu; ten dokument jest osobną mapą **po etapie 06**.
+
+---
+
+## 2. Najważniejsze: mamy dwa przepływy
+
+### A. Użytkownik zarządza akcjami — CRUD
+
+```text
+Klient HTTP / w przyszłości frontend
+  │
+  │ GET / POST / PUT / DELETE: /api/v1/stocks
+  ▼
+StockController
+  │ przekazuje zadanie
+  ▼
+StockService
+  │ stosuje reguły CRUD
+  ▼
+StockRepository
+  │ operuje na encji Stock
+  ▼
+Spring Data JPA → Hibernate → JDBC → Oracle: tabela STOCKS
+```
+
+Przy pobieraniu danych wynik wraca w drugą stronę. Serwis przygotowuje `StockResponse`, a Spring zamienia dane odpowiedzi na JSON HTTP. Dane tworzenia i aktualizacji trafiają do kontrolera jako `StockCreateRequest`.
+
+### B. Aplikacja synchronizuje ceny przy starcie
+
+```text
+Spring Boot uruchamia aplikację
+  │
+  ├─ sprawdza warunek stock.sync.enabled
+  │
+  ▼
+StockSyncRunner.run(...)
+  │ dla kolejnych symboli wywołuje
+  ▼
+StockSynchronizationService.synchronize(...)
+  │                                │
+  │ pobierz cenę                   │ znajdź i zapisz akcję
+  ▼                                ▼
+StockQuoteClient              StockRepository
+  ▲                                │
+  │ implements                     ▼
+AlphaVantageQuoteClient       JPA → Hibernate → JDBC → Oracle: STOCKS
+  │
+  │ HTTPS: GLOBAL_QUOTE
+  ▼
+Alpha Vantage
+```
+
+`implements` oznacza związek typu z implementacją, **nie** osobny krok przekazywania danych przez kolejny obiekt. Serwis przechowuje zależność o typie `StockQuoteClient`, a Spring może dostarczyć obiekt `AlphaVantageQuoteClient`.
+
+**Połączenie obu dróg:** CRUD i synchronizacja używają tej samej encji `Stock`, tego samego repozytorium i tabeli. To różne procesy, ale mogą zmieniać te same dane.
+
+---
+
+## 3. Mapa katalogów — gdzie szukać plików?
+
+```text
+stock-pulse/
+├── .env                                  # lokalna konfiguracja; nie udostępniaj sekretów
+├── compose.yaml                          # konfiguracja usług kontenerowych projektu
+├── backend/
+│   ├── pom.xml                           # Maven: zależności i budowanie
+│   └── src/
+│       ├── main/
+│       │   ├── java/pl/stockpulse/
+│       │   │   ├── BackendApplication.java
+│       │   │   ├── status/
+│       │   │   │   ├── StatusController.java
+│       │   │   │   ├── StatusService.java
+│       │   │   │   └── StatusResponse.java
+│       │   │   └── stock/
+│       │   │       ├── Stock.java
+│       │   │       ├── StockRepository.java
+│       │   │       ├── StockController.java
+│       │   │       ├── StockService.java
+│       │   │       ├── StockCreateRequest.java
+│       │   │       ├── StockResponse.java
+│       │   │       ├── StockAlreadyExistsException.java
+│       │   │       ├── StockNotFoundException.java
+│       │   │       ├── StockExceptionHandler.java
+│       │   │       ├── ApiError.java
+│       │   │       ├── QuoteException.java
+│       │   │       ├── StockQuoteClient.java
+│       │   │       ├── AlphaVantageQuoteClient.java
+│       │   │       ├── StockSynchronizationService.java
+│       │   │       └── StockSyncRunner.java
+│       │   └── resources/
+│       │       ├── application.properties
+│       │       └── db/migration/V1__create_stocks.sql
+│       └── test/java/pl/stockpulse/
+│           ├── BackendApplicationTests.java
+│           ├── status/StatusServiceTest.java
+│           └── stock/                    # testy akcji i synchronizacji
+└── frontend/                             # osobna część projektu; nie zakładamy gotowego UI akcji
+```
+
+To **mapa najważniejszych plików**, nie pełny spis każdego pliku projektu. Testy opisane są osobno w punkcie 10.
+
+---
+
+## 4. Start, konfiguracja i baza
+
+| Plik lub element | Rola | Jak łączy się z resztą? |
+|---|---|---|
+| `BackendApplication.java` | Punkt startowy Spring Boot | Spring uruchamia aplikację, wykrywa komponenty i tworzy beany |
+| `pom.xml` | Opis projektu Maven i zależności | Dzięki zależnościom projekt ma np. Spring, JPA, sterownik bazy i biblioteki testowe |
+| `application.properties` | Ustawienia Springa, m.in. import `.env`, JPA i przełącznik synchronizacji | Ustawienia są dostępne komponentom podczas uruchamiania |
+| `.env` | Lokalne wartości konfiguracji | Klucz API oraz dane dostępu pozostają poza kodem; nie wysyłaj ani nie commituj sekretów |
+| `compose.yaml` | Konfiguracja uruchamiania usług kontenerowych | Może pomagać uruchamiać potrzebną bazę; nie jest kodem serwisu Javy |
+| `V1__create_stocks.sql` | Migracja Flyway tworząca schemat danych akcji | Przygotowuje elementy bazy, które odpowiadają mapowaniu encji |
+| Oracle i tabela `STOCKS` | Trwałe przechowywanie rekordów | Dostęp do danych odbywa się przez JPA/Hibernate/JDBC i repozytorium |
+
+### Co oznacza przełącznik synchronizacji?
+
+`stock.sync.enabled` decyduje, czy Spring utworzy runner zgodnie z jego warunkiem. W tej wersji konfiguracji wartość domyślna jest `true`, a sam runner ma `matchIfMissing = true`. Ustawienie `STOCK_SYNC_ENABLED=false` w prawidłowo wczytanej konfiguracji wyłącza runner. Samo posiadanie klienta API nie wykonuje zapytania.
+
+**Uwaga:** uruchomienie z włączonym runnerem i kluczem może wywołać dostawcę do trzech razy. Nie podawaj klucza ani pełnego adresu z kluczem w logach, notatkach lub czacie.
+
+---
+
+## 5. Dane akcji — encja, tabela, repozytorium i DTO
+
+### `Stock.java` — encja
+
+Klasa `Stock` jest obiektem Java reprezentującym dane akcji. JPA mapuje ją na tabelę `STOCKS`.
+
+| Element | Co robi? |
+|---|---|
+| `id` | Identyfikator rekordu |
+| `symbol` | Symbol, np. `AAPL` |
+| `name` | Nazwa akcji/spółki |
+| `price` | Cena jako `BigDecimal` |
+| `currency` | Kod waluty, np. `USD` |
+| `Stock(symbol, name, price, currency)` | Tworzy obiekt w pamięci; samo `new` nie zapisuje go w bazie |
+| `updateDetails(...)` | Ustawia dane obiektu `Stock` |
+| `getId()`, `getSymbol()`, `getName()`, `getPrice()`, `getCurrency()` | Udostępniają wartości pól innym częściom aplikacji |
+
+### `StockRepository.java` — dostęp do danych
+
+Interfejs rozszerza `JpaRepository<Stock, Long>`; Spring Data dostarcza implementację repozytorium.
+
+| Metoda | Skąd? | Co robi w uproszczeniu? |
+|---|---|---|
+| `findBySymbol(symbol)` | Deklaracja w naszym interfejsie | Szuka po symbolu, zwraca `Optional<Stock>` |
+| `findAll()` | `JpaRepository` | Pobiera akcje |
+| `findById(id)` | `JpaRepository` | Szuka po identyfikatorze |
+| `saveAndFlush(stock)` | `JpaRepository` | Zleca zapis encji i synchronizację zmian z bazą |
+| `delete(stock)` / `flush()` | `JpaRepository` | Usuwa encję / synchronizuje zmiany z bazą |
+
+**Flush nie jest ogólnie tym samym co commit.** `Optional` oznacza, że wynik wyszukania może być obecny albo go nie być.
+
+### `StockCreateRequest.java` i `StockResponse.java` — dane HTTP
+
+- `StockCreateRequest` jest rekordem DTO wejściowym: przechowuje symbol, nazwę, cenę i walutę. Adnotacje walidacyjne opisują ograniczenia przy tworzeniu i aktualizacji.
+- `StockResponse` jest DTO wyjściowym. Jego `from(Stock stock)` tworzy odpowiedź z encji.
+- **Ważna uwaga o aktualnym kodzie:** w sprawdzonym `StockResponse.java` pole waluty zapisano jako `currecny`, nie `currency`. Może to wpływać na nazwę pola w JSON-ie. Nie poprawiałem tego automatycznie — warto osobno zdecydować o zmianie i zaktualizować testy/klientów korzystających z tej odpowiedzi.
+
+DTO nie jest tym samym co encja: DTO służy wymianie danych, a `Stock` opisuje obiekt mapowany na bazę.
+
+---
+
+## 6. Obsługa żądań CRUD
+
+### `StockController.java` — granica HTTP
+
+Kontroler odpowiada za ścieżki pod `/api/v1/stocks`. Nie wykonuje całej logiki sam: korzysta z `StockService`.
+
+| HTTP i ścieżka | Metoda kontrolera | Zadanie |
+|---|---|---|
+| `GET /api/v1/stocks` | `getAll()` | Lista akcji |
+| `GET /api/v1/stocks/{id}` | `getById(id)` | Szczegóły jednej akcji |
+| `POST /api/v1/stocks` | `create(request)` | Utworzenie akcji |
+| `PUT /api/v1/stocks/{id}` | `update(id, request)` | Aktualizacja akcji |
+| `DELETE /api/v1/stocks/{id}` | `delete(id)` | Usunięcie akcji |
+
+`@RequestBody` odczytuje dane z treści żądania; `@Valid` uruchamia walidację DTO. `@PathVariable` pobiera wartość z fragmentu ścieżki.
+
+### `StockService.java` — zasady CRUD
+
+| Metoda | Rola |
+|---|---|
+| `getAll()` | Pobiera encje i mapuje je na odpowiedzi DTO |
+| `getById(id)` | Szuka pojedynczej akcji i tworzy odpowiedź |
+| `create(request)` | Normalizuje dane, sprawdza symbol i przygotowuje nową akcję do zapisu |
+| `update(id, request)` | Wyszukuje akcję, sprawdza konflikt symbolu i zmienia dane |
+| `delete(id)` | Wyszukuje i usuwa akcję |
+| `findStock(id)` | Prywatna metoda pomocnicza: zwraca akcję albo zgłasza brak |
+| `saveStock(stock)` | Prywatna metoda pomocnicza: zapisuje i obsługuje rozpoznany konflikt symbolu |
+| `isSymbolUniqueViolation(error)` | Sprawdza łańcuch przyczyn wyjątku pod kątem wskazanego konfliktu Oracle |
+
+`@Transactional` oznacza granicę transakcji zgodnie z konfiguracją Springa; wersja `readOnly = true` opisuje domyślne nastawienie metod odczytu w tej klasie. Pojedyncze operacje zapisu mają własne `@Transactional`.
+
+### Błędy CRUD
+
+| Plik | Rola |
+|---|---|
+| `StockAlreadyExistsException.java` | Sygnalizuje konflikt symbolu |
+| `StockNotFoundException.java` | Sygnalizuje brak szukanego rekordu |
+| `ApiError.java` | Opisuje dane odpowiedzi o błędzie |
+| `StockExceptionHandler.java` | Obsługuje m.in. konflikt, brak rekordu, błąd walidacji i nieczytelną treść żądania, tworząc odpowiedź HTTP |
+
+Nie każdy wyjątek w aplikacji jest błędem CRUD lub automatycznie zostanie obsłużony tak samo. `QuoteException` dotyczy pobierania notowania i ma osobną rolę.
+
+---
+
+## 7. Status aplikacji
+
+```text
+GET /api/v1/status → StatusController → StatusService → StatusResponse
+```
+
+- `StatusController.getStatus()` odbiera żądanie.
+- `StatusService.getStatus()` przygotowuje odpowiedź.
+- `StatusResponse` przechowuje dane odpowiedzi.
+
+W tej wersji `UP` jest stałą wartością przykładową — **nie dowodzi**, że Oracle czy zewnętrzny dostawca działają.
+
+---
+
+## 8. Synchronizacja — każdy plik i metoda
+
+### 8.1. `QuoteException.java` — nazwany problem z ceną
+
+To własny wyjątek dziedziczący po `RuntimeException`. Jego konstruktor `QuoteException(String message)` przekazuje komunikat do klasy nadrzędnej. Klient może go zgłosić, jeśli nie uzyska poprawnej ceny.
+
+Sam wyjątek nie odpytuje dostawcy, nie zapisuje akcji i nie naprawia błędu. Problemy sieciowe lub bazy mogą mieć inny typ wyjątku.
+
+### 8.2. `StockQuoteClient.java` — umowa
+
+```java
+BigDecimal fetchPrice(String symbol);
+```
+
+Umowa mówi: podaj symbol; przy normalnym zakończeniu otrzymasz cenę jako `BigDecimal`. Interfejs nie zawiera w tym miejscu instrukcji HTTP i nie zapisuje danych. Dzięki niemu serwis nie musi znać szczegółów Alpha Vantage.
+
+### 8.3. `AlphaVantageQuoteClient.java` — konkretna implementacja
+
+Klasa `implements StockQuoteClient` i jest komponentem Springa.
+
+| Element | Zadanie |
+|---|---|
+| konstruktor `AlphaVantageQuoteClient(...)` | Otrzymuje klucz z konfiguracji i przygotowuje klienta HTTP z timeoutami; sam nie wysyła zapytania |
+| `fetchPrice(symbol)` | Sprawdza podstawowy stan klucza, buduje zapytanie do dostawcy, odbiera odpowiedź i przekazuje ją do sprawdzenia |
+| `parsePrice(response, expectedSymbol)` | Sprawdza m.in. strukturę odpowiedzi, symbol, format ceny, skalę i precyzję; zwraca `BigDecimal` lub zgłasza problem |
+
+Klient pobiera **cenę**. Nie ustala nazwy spółki ani waluty, nie zapisuje do Oracle i nie organizuje listy symboli. Cena nie musi być notowaniem w czasie rzeczywistym — zależy to od oferty dostawcy.
+
+### 8.4. `StockSynchronizationService.java` — łącznik
+
+Konstruktor otrzymuje `StockQuoteClient` oraz `StockRepository`. Metoda `synchronize(symbol, name, currency)` koordynuje jeden symbol:
+
+```text
+1. quoteClient.fetchPrice(symbol)   → cena albo wyjątek
+2. stockRepository.findBySymbol     → istniejący obiekt albo brak
+3. nowy Stock, jeśli potrzebny       → obiekt w pamięci
+4. stock.updateDetails(...)         → przygotowanie pól
+5. stockRepository.saveAndFlush     → zlecenie zapisu
+```
+
+Jeśli pobranie ceny zgłosi wyjątek, metoda nie dojdzie do wyszukiwania ani zapisu. Wyszukanie i zapis nie są tu jednym atomowym upsertem. Serwis nie jest runnerem i nie uruchamia się sam.
+
+### 8.5. `StockSyncRunner.java` — kiedy i dla jakich symboli?
+
+Klasa implementuje `ApplicationRunner`. Jeśli warunek konfiguracji pozwala utworzyć bean, Spring Boot wywołuje `run(ApplicationArguments args)` w procesie startu.
+
+| Element | Zadanie |
+|---|---|
+| konstruktor | Dostaje serwis synchronizacji i klucz z konfiguracji |
+| `run(args)` | Sprawdza klucz, przygotowuje listę i kolejno wywołuje serwis |
+| `TrackedStock` | Wewnętrzny rekord przechowujący symbol, nazwę i walutę z naszej listy |
+| `try/catch` w pętli | Po `RuntimeException` dla jednego symbolu loguje ogólny komunikat i próbuje następnego |
+
+Lista w obecnym kodzie to `AAPL`, `MSFT` i `IBM`. Nazwy i waluta są wpisane lokalnie; dostawca zwraca używaną tu cenę. Runner nie jest harmonogramem cyklicznym: działa w ramach startu, a nie automatycznie co określony czas.
+
+---
+
+## 9. Trzy historie, które pomagają rozumieć przepływ
+
+### Historia A: użytkownik pobiera akcję
+
+```text
+GET /api/v1/stocks/1
+→ StockController.getById(1)
+→ StockService.getById(1)
+→ StockRepository.findById(1)
+→ encja Stock albo brak
+→ StockResponse albo obsługa błędu
+→ odpowiedź HTTP
+```
+
+Nie ma tu potrzeby odpytywania Alpha Vantage: odczytujemy dane dostępne w naszej bazie.
+
+### Historia B: synchronizujemy jeden symbol
+
+```text
+StockSyncRunner
+→ synchronize("AAPL", "Apple Inc.", "USD")
+→ fetchPrice("AAPL")
+→ odpowiedź dostawcy → sprawdzenie → BigDecimal
+→ findBySymbol("AAPL")
+→ nowy albo istniejący Stock
+→ updateDetails(...) → saveAndFlush(...)
+```
+
+Jest to opis działania przy spełnionych warunkach i sukcesie, nie potwierdzenie, że prawdziwe API zostało już sprawdzone.
+
+### Historia C: dostawca nie zwraca poprawnej ceny
+
+```text
+runner → serwis → klient
+                  └─ błąd / niepoprawne dane → wyjątek
+serwis przerywa tę próbę przed wyszukaniem w repozytorium
+runner przechwytuje RuntimeException → ostrzeżenie → następny symbol
+```
+
+Jeśli natomiast błąd nastąpi później, np. podczas pracy z bazą, sytuacja zależy od miejsca błędu i transakcji. Nie zakładamy, że każdy możliwy błąd ma identyczny skutek.
+
+---
+
+## 10. Jakie są testy i co oznacza ich sukces?
+
+Testy znajdują się pod `backend/src/test/java/`, nie w `src/main/java/`.
+
+| Plik | Co sprawdza w skrócie? | Granica |
+|---|---|---|
+| `BackendApplicationTests.java` | Ładowanie kontekstu aplikacji według konfiguracji testu | Może wymagać działającej bazy i konfiguracji |
+| `status/StatusServiceTest.java` | Zachowanie serwisu statusu | Nie potwierdza dostępności Oracle lub API |
+| `stock/StockRepositoryTest.java` | Wybrane operacje repozytorium | Test integracyjny zależny od konfiguracji bazy |
+| `stock/StockServiceTest.java` | Wybrane zachowania serwisu CRUD | Zakres określają poszczególne testy i użyte atrapy |
+| `stock/StockDetailsServiceTest.java` | Wybrane operacje szczegółów/edycji/usuwania | Nie jest pełnym dowodem każdej ścieżki aplikacji |
+| `stock/AlphaVantageQuoteClientTest.java` | Parser na przykładowych mapach | Nie odpytuje prawdziwego HTTP |
+| `stock/StockSynchronizationServiceTest.java` | Decyzje serwisu przy atrapach klienta i repozytorium | Nie dowodzi prawdziwego zapisu w Oracle |
+| `stock/StockSyncRunnerTest.java` | Wybrane zachowania runnera przy atrapie serwisu | Nie dowodzi automatycznego tworzenia beana przez Spring |
+
+**Zapamiętaj:** test z atrapą pozwala sprawdzić zachowanie danego fragmentu bez zależności od zewnętrznego systemu. Nie zastępuje sprawdzenia rzeczywistej integracji.
+
+---
+
+## 11. Aktualne ograniczenia i rzeczy do zapamiętania
+
+1. Synchronizacja może nadpisać ręcznie zmienioną cenę, nazwę i walutę obserwowanego symbolu, a po usunięciu ponownie go dodać.
+2. Nie mamy tutaj historii notowań ani pola potwierdzającego czas notowania. Nie zakładamy, że cena jest aktualna co do chwili.
+3. Lista trzech symboli jest w kodzie runnera; to nie jest jeszcze lista zarządzana przez użytkownika.
+4. Nie ma tu harmonogramu okresowego ani rozwiązania wszystkich konfliktów równoczesnych zapisów.
+5. Limit i dostępność danych zależą od aktualnych warunków dostawcy. Przy prawdziwych uruchomieniach świadomie kontroluj liczbę żądań.
+6. Brak klucza lub jego przykładowa wartość powoduje pominięcie pracy runnera; inny tekst nie gwarantuje ważności klucza.
+7. `currecny` w `StockResponse` to zaobserwowana literówka w sprawdzonym stanie — przed zmianą zaplanuj zgodność z klientami i testami.
+
+---
+
+## 12. Szybka ściąga — do kogo wrócić z danym pytaniem?
+
+| Pytanie | Najpierw zajrzyj do… |
+|---|---|
+| Jaki URL i metoda obsługują akcje? | `StockController` |
+| Jak działa tworzenie/edycja/usuwanie? | `StockService` |
+| Jakie pola ma akcja w bazie? | `Stock`, migracja SQL |
+| Jak znaleźć akcję w bazie? | `StockRepository` |
+| Jaki jest format danych przychodzących/wychodzących? | `StockCreateRequest`, `StockResponse` |
+| Jaką operację musi zapewnić klient cen? | `StockQuoteClient` |
+| Jak zewnętrzny JSON staje się ceną? | `AlphaVantageQuoteClient.fetchPrice` i `parsePrice` |
+| Jak cena trafia do rekordu? | `StockSynchronizationService.synchronize` |
+| Kiedy i dla jakich symboli rusza synchronizacja? | `StockSyncRunner.run` i konfiguracja |
+| Jak sprawdzamy zachowanie bez prawdziwej sieci? | Trzy testy synchronizacji w `src/test` |
+
+### Pytania do samodzielnej powtórki
+
+1. Dlaczego `StockService` i `StockSynchronizationService` mogą współdzielić repozytorium, ale robić różne rzeczy?
+2. Co zwraca `fetchPrice`, a czego nie zwraca?
+3. Czym różni się interfejs `StockQuoteClient` od implementacji `AlphaVantageQuoteClient`?
+4. Co stanie się w serwisie, jeśli pobranie ceny zgłosi wyjątek?
+5. Dlaczego `new Stock(...)` nie oznacza jeszcze zapisu w Oracle?
+6. Co robi runner, gdy synchronizacja jednego symbolu zgłosi `RuntimeException`?
+7. Czy sukces testu z atrapą dowodzi połączenia z dostawcą? Dlaczego nie?
+8. Kiedy synchronizacja może nadpisać Twoją ręczną edycję?
+
+---
+
+## 13. Miejsce na aktualizację po następnym etapie
+
+```text
+Data / etap:
+
+Nowe pliki i ich role:
+- 
+
+Które istniejące pliki zmieniłem i dlaczego:
+- 
+
+Nowy przepływ danych:
+[początek] → [plik/metoda] → [plik/metoda] → [wynik]
+
+Co przetestowałem i jak:
+- 
+
+Czego jeszcze nie przetestowałem:
+- 
+
+Ryzyko / otwarte pytania / następny krok:
+- 
+```
+
+Przed kolejnym etapem nie musisz uczyć się nazw wszystkich plików na pamięć. Wystarczy rozumieć dwie drogi z punktu 2 i umieć wrócić do odpowiedniej części tej mapy.
