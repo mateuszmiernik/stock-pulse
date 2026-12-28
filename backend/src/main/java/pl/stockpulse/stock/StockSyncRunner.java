@@ -16,7 +16,7 @@ public class StockSyncRunner implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(StockSyncRunner.class);
     
     private final StockSynchronizationService synchronizationService;
-    private final apiKey;
+    private final String apiKey;
 
     public StockSyncRunner(StockSynchronizationService synchronizationService, @Value("${ALPHA_VANTAGE_API_KEY:}") String apiKey) {
         this.synchronizationService = synchronizationService;
@@ -34,7 +34,7 @@ public class StockSyncRunner implements ApplicationRunner {
             new TrackedStock("AAPL", "Apple Inc.", "USD"),
             new TrackedStock("MSFT", "Microsoft Corporation", "USD"),
             new TrackedStock("IBM", "International Business Machines Corporation", "USD")
-        )
+        );
 
         for (TrackedStock stock : stocks) {
             try {
