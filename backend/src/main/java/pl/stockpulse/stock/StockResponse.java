@@ -7,7 +7,7 @@ public record StockResponse(
         String symbol,
         String name,
         BigDecimal price,
-        String currecny) {
+        String currency) {
     public static StockResponse from(Stock stock) {
         return new StockResponse(
                 stock.getId(),
